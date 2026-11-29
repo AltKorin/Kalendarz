@@ -26,7 +26,7 @@ export const SUDOMIE_PRODUCTS = [
   {
     "id": "agenda",
     "url": "https://agenda.sudomie.pl/",
-    "name": "HotelAgenda",
+    "name": "Agenda",
     "pl": "Agenda grupy na ekranie w holu, w telefonie gościa i u obsługi",
     "en": "A group's agenda on the lobby screen, the guest's phone and for staff"
   },
