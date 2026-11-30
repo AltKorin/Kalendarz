@@ -11,6 +11,7 @@ from django.db.models import ProtectedError
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 from inertia import render
 
@@ -94,7 +95,10 @@ def logowanie(request):
         user = authenticate(request, username=d.get("login", "").strip(), password=d.get("haslo", ""))
         if user:
             login(request, user)
-            return redirect(request.GET.get("next") or "pulpit")
+            nastepny = request.GET.get("next") or ""
+            # tylko adres w naszym serwisie — bez otwartego przekierowania (#882)
+            bezpieczny = url_has_allowed_host_and_scheme(nastepny, {request.get_host()}, require_https=request.is_secure())
+            return redirect(nastepny if nastepny and bezpieczny else "pulpit")
         bledy["haslo"] = "Zły login albo hasło."
     return render(request, "Logowanie", {"bledy": bledy,
                                          "sso": {"nazwa": settings.OIDC_NAZWA} if settings.OIDC_ISSUER else None})

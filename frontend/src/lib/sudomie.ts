@@ -24,9 +24,16 @@ export const SUDOMIE_PRODUCTS = [
     "en": "Free staff schedule and NFC time tracking — with a no-sign-up demo"
   },
   {
+    "id": "zespol",
+    "url": "https://zespol.sudomie.pl/",
+    "name": "Zespół",
+    "pl": "Zlecenia, grafik i rozliczenia zespołu animatorów (też kelnerów, sprzątania): telefon wykonawcy, zapytania ze strony",
+    "en": "Jobs, scheduling and payouts for teams of entertainers (also waiters, cleaners): crew phone app, website inquiries"
+  },
+  {
     "id": "agenda",
     "url": "https://agenda.sudomie.pl/",
-    "name": "HotelAgenda",
+    "name": "Agenda",
     "pl": "Agenda grupy na ekranie w holu, w telefonie gościa i u obsługi",
     "en": "A group's agenda on the lobby screen, the guest's phone and for staff"
   },

@@ -1,5 +1,6 @@
 """Prawa serwisów panelu (przyjecia/uslugi.py) + bramki widoków."""
 import json
+import secrets
 from datetime import date, time
 from decimal import Decimal
 from io import BytesIO
@@ -242,3 +243,16 @@ def test_oidc_wylaczone_bez_issuera(client, settings):
     settings.OIDC_ISSUER = ""
     assert client.get("/oidc/login/")["Location"] == "/logowanie/"
     assert client.get("/logowanie/", HTTP_X_INERTIA="true").json()["props"]["sso"] is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("nastepny, oczekiwany", [
+    ("https://zly.example/", "/"), ("//zly.example/", "/"), ("javascript:alert(1)", "/"), ("/przyjecia/", "/przyjecia/"),
+])
+def test_logowanie_next_tylko_w_obrebie_serwisu(client, nastepny, oczekiwany):
+    """#882: next po zalogowaniu nie może wyprowadzić na obcą stronę (otwarte przekierowanie)."""
+    haslo = secrets.token_urlsafe(16)  # losowe — bez stałego hasła w repo (GitGuardian)
+    User.objects.create_user("ola", password=haslo)
+    r = client.post(f"/logowanie/?next={nastepny}", json.dumps({"login": "ola", "haslo": haslo}),
+                    content_type="application/json")
+    assert r.status_code == 302 and r["Location"] == oczekiwany
