@@ -48,28 +48,52 @@ class RoundTrip(TestCase):
     def test_eksport_import_eksport_bez_zmian(self, nazwa, klient, cena, przyjec):
         zrodlo = lokal_z_danymi(nazwa=nazwa, klient=klient, cena=cena, przyjec=przyjec)
         plik = json.loads(json.dumps(eksportuj(zrodlo)))
-        cel = importuj(plik, str(uuid.uuid4()))
+        cel, _ = importuj(plik, str(uuid.uuid4()))
         assert cel.pk != zrodlo.pk
         assert przez_json(eksportuj(cel)) == przez_json(plik)
 
 
 @pytest.mark.django_db
-def test_wypelnia_pusty_lokal_zalozony_przez_logowanie():
+def test_wypelnia_pusty_lokal_zalozony_przez_logowanie_razem_z_ustawieniami():
     firma = str(uuid.uuid4())
-    pusty = Lokal.objects.create(nazwa="Restauracja Sami Swoi", firma=firma)
-    dane = eksportuj(lokal_z_danymi())
-    assert importuj(dane, firma).pk == pusty.pk
-    assert pusty.przyjecia.count() == 2 and pusty.rezerwacje.get().stoliki.count() == 2
+    pusty = Lokal.objects.create(nazwa="Polski System Sp. z o.o.", firma=firma)
+    lokal, wynik = importuj(eksportuj(lokal_z_danymi()), firma)
+    assert lokal.pk == pusty.pk and wynik["ustawienia"]
+    lokal.refresh_from_db()
+    assert lokal.nazwa == "Sami Swoi" and lokal.logo and lokal.sala == "Bankietowa"
+    assert lokal.przyjecia.count() == 2 and lokal.rezerwacje.get().stoliki.count() == 2
 
 
 @pytest.mark.django_db
-def test_drugi_import_nie_dubluje():
+def test_dolacza_do_lokalu_z_danymi_i_niczego_w_nim_nie_zmienia():
+    """Sami Swoi 07.12: w celu klient zdążył wpisać własne menu, stoliki i rezerwację."""
     firma = str(uuid.uuid4())
-    dane = eksportuj(lokal_z_danymi())
-    importuj(dane, firma)
-    with pytest.raises(ValueError, match="ma już dane"):
-        importuj(dane, firma)
-    assert Lokal.objects.get(firma=firma).przyjecia.count() == 2
+    plik = eksportuj(lokal_z_danymi())
+    cel = Lokal.objects.create(nazwa="Polski System Sp. z o.o.", firma=firma)
+    cel.nazwa = "Moja nazwa"
+    cel.save()  # ustawienia zmieniane w celu → zostają
+    Menu.objects.create(lokal=cel, nazwa="Konsolacja", cena_os=Decimal("90"))
+    Menu.objects.create(lokal=cel, nazwa="Menu 1", cena_os=Decimal("1"))  # ta sama nazwa co w pliku → zostaje
+    Stolik.objects.create(lokal=cel, numer="5", miejsc=8)
+    przed = przez_json(eksportuj(cel))
+    lokal, wynik = importuj(plik, firma)
+    po = przez_json(eksportuj(lokal))
+    assert not wynik["ustawienia"] and po["lokal"] == przed["lokal"] and not po["logo"]
+    assert all(m in po["menu"] for m in przed["menu"]) and all(s in po["stoliki"] for s in przed["stoliki"])
+    assert wynik["menu"] == [0, 1] and wynik["stoliki"] == [1, 1] and wynik["przyjecia"] == [2, 0]
+    assert lokal.przyjecia.get(menu__isnull=False).menu.cena_os == Decimal("1")  # przyjęcie wskazuje menu celu
+    assert sorted(lokal.rezerwacje.get().stoliki.values_list("miejsc", flat=True)) == [4, 8]
+
+
+@pytest.mark.django_db
+def test_drugi_import_niczego_nie_dodaje():
+    firma = str(uuid.uuid4())
+    plik = eksportuj(lokal_z_danymi())
+    lokal, _ = importuj(plik, firma)
+    raz = przez_json(eksportuj(lokal))
+    lokal, wynik = importuj(plik, firma)
+    assert przez_json(eksportuj(lokal)) == raz
+    assert all(wynik[k][0] == 0 for k in ("menu", "przyjecia", "stoliki", "rezerwacje"))
 
 
 @pytest.mark.django_db

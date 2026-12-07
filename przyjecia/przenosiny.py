@@ -1,14 +1,17 @@
 """Przeprowadzka lokalu między instalacjami Kalendarza (np. samiswoi.sudomie.pl → kalendarz.sudomie.pl).
 
 eksportuj(lokal) → słownik JSON (ustawienia, logo, menu z etapami i pozycjami, przyjęcia, stoliki, rezerwacje);
-importuj(dane, firma) → lokal tej firmy w docelowej bazie.
+importuj(dane, firma) → (lokal tej firmy w docelowej bazie, licznik dodanych/pominiętych).
 
 Prawa (tests/test_przenosiny_laws.py):
 - round-trip: eksportuj(importuj(eksportuj(x))) == eksportuj(x) — nic nie ginie i nic się nie zmienia (wyjątek: nazwa
   pliku logo, gdy magazyn ma już plik o tej nazwie — treść logo ta sama),
 - import wszystko albo nic (transakcja): błąd w środku = docelowa baza bez zmian,
-- import tylko do lokalu bez danych: lokal firmy z choć jednym menu/przyjęciem/stolikiem/rezerwacją = ValueError
-  (drugie uruchomienie nie dubluje danych); pusty lokal, który założyło logowanie przez Konto, zostaje i jest wypełniany,
+- import dołącza: dodaje tylko to, czego w lokalu firmy jeszcze nie ma (menu po nazwie, przyjęcie po dacie+godzinie+
+  kliencie, stolik po numerze, rezerwacja po dacie+godzinie+kliencie); istniejących rekordów nie zmienia ani nie usuwa,
+- idempotentny: drugi import tego samego pliku niczego nie dodaje,
+- ustawienia lokalu (nazwa, logo, kolory…) z pliku tylko, gdy w celu nikt ich nie zmieniał (historia = samo
+  utworzenie, np. lokal założony przy logowaniu przez Konto); inaczej zostają ustawienia celu,
 - nieznana wersja pliku = ValueError.
 
 Nie przenosimy: kont i członkostw (w docelowej instalacji nadaje je logowanie przez Konto), akceptacji regulaminu
@@ -64,8 +67,11 @@ def eksportuj(lokal):
     }
 
 
-def ma_dane(lokal):
-    return any(qs.exists() for qs in (lokal.menu, lokal.przyjecia, lokal.stoliki, lokal.rezerwacje))
+RODZAJE = ("menu", "przyjecia", "stoliki", "rezerwacje")
+
+
+def _bez(d, *klucze):
+    return {k: v for k, v in d.items() if k not in klucze}
 
 
 @transaction.atomic
@@ -73,24 +79,40 @@ def importuj(dane, firma):
     if dane.get("wersja") != WERSJA:
         raise ValueError(f"Nieznana wersja pliku: {dane.get('wersja')!r} (obsługiwana: {WERSJA}).")
     lokal = Lokal.objects.filter(firma=firma).first() if firma else None
-    if lokal and ma_dane(lokal):
-        raise ValueError(f"Lokal „{lokal.nazwa}” (firma {firma}) ma już dane — import tylko do pustego lokalu.")
-    lokal = _ustaw(lokal or Lokal(firma=firma or None), dane["lokal"])
-    if dane.get("logo"):
-        lokal.logo.save(dane["logo"]["nazwa"], ContentFile(base64.b64decode(dane["logo"]["dane"])), save=False)
-    _zapisz(lokal, {"utworzono": dane["lokal"]["utworzono"]} if "utworzono" in dane["lokal"] else {})
+    wynik = {"ustawienia": lokal is None or lokal.history.count() <= 1} | {k: [0, 0] for k in RODZAJE}
+    lokal = lokal or Lokal(firma=firma or None)
+    if wynik["ustawienia"]:
+        _ustaw(lokal, dane["lokal"])
+        if dane.get("logo"):
+            lokal.logo.save(dane["logo"]["nazwa"], ContentFile(base64.b64decode(dane["logo"]["dane"])), save=False)
+        _zapisz(lokal, {"utworzono": dane["lokal"]["utworzono"]} if "utworzono" in dane["lokal"] else {})
 
-    menu = {}
-    for m in dane["menu"]:
-        menu[m["nazwa"]] = _zapisz(Menu(lokal=lokal), {k: v for k, v in m.items() if k != "etapy"})
+    def dolacz(rodzaj, istniejacy, utworz):
+        wynik[rodzaj][istniejacy is not None] += 1
+        return istniejacy if istniejacy is not None else utworz()
+
+    def nowe_menu(m):
+        menu = _zapisz(Menu(lokal=lokal), _bez(m, "etapy"))
         for e in m["etapy"]:
-            etap = _zapisz(Etap(menu=menu[m["nazwa"]]), {k: v for k, v in e.items() if k != "pozycje"})
+            etap = _zapisz(Etap(menu=menu), _bez(e, "pozycje"))
             for p in e["pozycje"]:
                 _zapisz(Pozycja(etap=etap), p)
+        return menu
+
+    menu = {m["nazwa"]: dolacz("menu", lokal.menu.filter(nazwa=m["nazwa"]).first(), lambda m=m: nowe_menu(m))
+            for m in dane["menu"]}
     for p in dane["przyjecia"]:
-        _zapisz(Przyjecie(lokal=lokal, menu=menu.get(p["menu"])), {k: v for k, v in p.items() if k != "menu"})
-    stoliki = {s["numer"]: _zapisz(Stolik(lokal=lokal), s) for s in dane["stoliki"]}
+        dolacz("przyjecia", lokal.przyjecia.filter(data=p["data"], start=p["start"], klient=p["klient"]).first(),
+               lambda p=p: _zapisz(Przyjecie(lokal=lokal, menu=menu.get(p["menu"])), _bez(p, "menu")))
+    stoliki = {s["numer"]: dolacz("stoliki", lokal.stoliki.filter(numer=s["numer"]).first(),
+                                  lambda s=s: _zapisz(Stolik(lokal=lokal), s)) for s in dane["stoliki"]}
+
+    def nowa_rezerwacja(r):
+        rez = _zapisz(Rezerwacja(lokal=lokal), _bez(r, "stoliki"))
+        rez.stoliki.set([stoliki[n] for n in r["stoliki"]])
+        return rez
+
     for r in dane["rezerwacje"]:
-        _zapisz(Rezerwacja(lokal=lokal), {k: v for k, v in r.items() if k != "stoliki"}) \
-            .stoliki.set([stoliki[n] for n in r["stoliki"]])
-    return lokal
+        dolacz("rezerwacje", lokal.rezerwacje.filter(data=r["data"], od=r["od"], klient=r["klient"]).first(),
+               lambda r=r: nowa_rezerwacja(r))
+    return lokal, wynik
