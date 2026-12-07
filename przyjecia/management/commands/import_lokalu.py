@@ -10,7 +10,7 @@ import sys
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from przyjecia.przenosiny import importuj
+from przyjecia.przenosiny import RODZAJE, importuj
 
 
 class Proba(Exception):
@@ -18,7 +18,7 @@ class Proba(Exception):
 
 
 class Command(BaseCommand):
-    help = "Wczytaj lokal z eksport_lokalu do pustego lokalu firmy (bez --zapisz: tylko próba)."
+    help = "Dołącz lokal z eksport_lokalu do lokalu firmy (bez --zapisz: tylko próba)."
 
     def add_arguments(self, parser):
         parser.add_argument("plik", help="ścieżka albo - (stdin)")
@@ -29,10 +29,13 @@ class Command(BaseCommand):
         dane = json.load(sys.stdin if plik == "-" else open(plik, encoding="utf-8"))
         try:
             with transaction.atomic():
-                lokal = importuj(dane, firma)
-                self.stdout.write(f"{lokal.nazwa} (pk {lokal.pk}, firma {lokal.firma}): menu {lokal.menu.count()}, "
-                                  f"przyjęcia {lokal.przyjecia.count()}, stoliki {lokal.stoliki.count()}, "
-                                  f"rezerwacje {lokal.rezerwacje.count()}")
+                lokal, wynik = importuj(dane, firma)
+                self.stdout.write(f"{lokal.nazwa} (pk {lokal.pk}, firma {lokal.firma}) — ustawienia lokalu "
+                                  + ("z pliku" if wynik["ustawienia"] else "bez zmian (zmieniane w tej instalacji)"))
+                for rodzaj in RODZAJE:
+                    dodane, pominiete = wynik[rodzaj]
+                    self.stdout.write(f"  {rodzaj}: dodane {dodane}, już były {pominiete}, "
+                                      f"razem {getattr(lokal, rodzaj).count()}")
                 if not zapisz:
                     raise Proba
         except Proba:
