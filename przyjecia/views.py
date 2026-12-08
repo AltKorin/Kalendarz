@@ -100,6 +100,9 @@ def logowanie(request):
             bezpieczny = url_has_allowed_host_and_scheme(nastepny, {request.get_host()}, require_https=request.is_secure())
             return redirect(nastepny if nastepny and bezpieczny else "pulpit")
         bledy["haslo"] = "Zły login albo hasło."
+        if settings.OIDC_ISSUER:  # konta z Konta nie mają hasła lokalnego — ta sama podpowiedź dla każdego loginu
+            bledy["haslo"] += (f" Pracujesz też w Grafiku? Kliknij „Zaloguj przez {settings.OIDC_NAZWA}” wyżej"
+                               " — e-mail i hasło takie jak tam.")
     return render(request, "Logowanie", {"bledy": bledy,
                                          "sso": {"nazwa": settings.OIDC_NAZWA} if settings.OIDC_ISSUER else None})
 
