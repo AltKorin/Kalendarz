@@ -256,3 +256,18 @@ def test_logowanie_next_tylko_w_obrebie_serwisu(client, nastepny, oczekiwany):
     r = client.post(f"/logowanie/?next={nastepny}", json.dumps({"login": "ola", "haslo": haslo}),
                     content_type="application/json")
     assert r.status_code == 302 and r["Location"] == oczekiwany
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("issuer, podpowiedz", [("https://konto.test/o", True), ("", False)])
+def test_nieudane_logowanie_lokalne_podpowiada_konto_sudomie(client, settings, issuer, podpowiedz):
+    """Sami Swoi 08.12: Marcin wpisywał w formularzu kalendarza stary login z samiswoi zamiast zalogować się przez Konto.
+    Ta sama podpowiedź dla każdego loginu (istniejącego i nie) — nie zdradza, które konta są w bazie."""
+    settings.OIDC_ISSUER = issuer
+    User.objects.create_user("biuro")  # konto z Konta: bez hasła lokalnego
+    for login in ("biuro", "nie-ma-takiego", ""):
+        r = client.post("/logowanie/", json.dumps({"login": login, "haslo": "cokolwiek"}),
+                        content_type="application/json", HTTP_X_INERTIA="true")
+        blad = r.json()["props"]["bledy"]["haslo"]
+        assert blad.startswith("Zły login albo hasło.")
+        assert ("Zaloguj przez Konto sudomie" in blad) is podpowiedz

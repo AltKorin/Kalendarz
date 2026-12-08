@@ -1,0 +1,22 @@
+# samiswoi wygaszony 08.12.2026 (#943): dane Sami Swoi są na kalendarz.sudomie.pl. Kontener serwuje tylko przekierowanie
+# prosto do logowania przez Konto (bez lokalnego formularza, w którym Marcin wpisałby stary login);
+# baza zostaje w wolumenie (archiwum historii). Cofnięcie: usuń ten plik i `docker compose up -d`.
+services:
+  app:
+    command:
+      - python
+      - -c
+      - |
+        import http.server as h
+        class R(h.BaseHTTPRequestHandler):
+            def odpowiedz(s):
+                if s.path.startswith("/zdrowie/"):
+                    s.send_response(200)
+                else:
+                    s.send_response(302)  # nie 301: przeglądarka nie zapamięta na zawsze
+                    s.send_header("Location", "https://kalendarz.sudomie.pl/oidc/login/")
+                s.send_header("Content-Length", "0")
+                s.send_header("Connection", "close")
+                s.end_headers()
+            do_GET = do_HEAD = do_POST = odpowiedz
+        h.ThreadingHTTPServer(("", 8000), R).serve_forever()
