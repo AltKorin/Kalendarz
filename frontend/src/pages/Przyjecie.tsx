@@ -3,6 +3,7 @@ import { useState } from "react";
 import Layout from "@/components/Layout";
 import { Potwierdz } from "@/components/Potwierdz";
 import { Status, Umowa } from "@/components/Status";
+import { type Wersja, WersjeMenu } from "@/components/WersjeMenu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -19,10 +20,10 @@ type Props = {
   wycena: string[]; do_potwierdzenia: string[]; plan: boolean;
   program: { od: string; tytul: string; opis: string[] }[];
   obowiazki: { od: string; dzial: string; dzial_nazwa: string; zadanie: string; pozycje: string[] }[];
-  dzialy: Opcja[]; umowy: Opcja[];
+  dzialy: Opcja[]; umowy: Opcja[]; wersje_menu: Wersja[];
 };
 
-export default function Przyjecie({ przyjecie: p, wycena, do_potwierdzenia, plan, program, obowiazki, dzialy, umowy }: Props) {
+export default function Przyjecie({ przyjecie: p, wycena, do_potwierdzenia, plan, program, obowiazki, dzialy, umowy, wersje_menu }: Props) {
   const [dzial, setDzial] = useState<string>("");
   const widoczne = obowiazki.filter((o) => !dzial || o.dzial === dzial);
   return (
@@ -98,6 +99,8 @@ export default function Przyjecie({ przyjecie: p, wycena, do_potwierdzenia, plan
           <span className="basis-full text-muted-foreground">„Umowa (Word)” to wzór z danymi przyjęcia: przed wysłaniem uzupełnij [nawiasy] i dopasuj zasady do lokalu.</span>
         </CardContent>
       </Card>
+
+      <WersjeMenu wersje={wersje_menu} co="Menu tego przyjęcia" url={(w) => `/przyjecia/${p.id}/menu/wersje/${w}/przywroc/`} />
 
       {!plan && (
         <p className="rounded-md border bg-card p-4 text-sm text-muted-foreground">

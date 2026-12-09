@@ -8,6 +8,7 @@ Prawa (testy: tests/test_panel.py):
 - dane jednego lokalu nigdy nie są widoczne ani zmieniane z innego (każdy serwis dostaje lokal jawnie).
 """
 import json
+from collections import Counter
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
@@ -16,10 +17,11 @@ from pathlib import Path
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 import kalendarz as k
 
-from .models import DZIALY, Czlonek, Etap, Lokal, Menu, Pozycja, Przyjecie
+from .models import DZIALY, Czlonek, Etap, Lokal, Menu, Pozycja, Przyjecie, WersjaMenu
 
 KATALOG = Path(settings.BASE_DIR)
 
@@ -151,8 +153,8 @@ def _liczba(tekst, pole, bledy, wymagana=False, calkowita=False):
     return wartosc
 
 
-def zapisz_menu(dane, lokal, menu=None):
-    """Tworzy albo podmienia całe menu (z etapami i pozycjami). Zwraca (menu, błędy)."""
+def zapisz_menu(dane, lokal, menu=None, *, autor=None, opis="", przyjecie=None):
+    """Tworzy albo podmienia całe menu (z etapami i pozycjami) i dopisuje wersję. Zwraca (menu, błędy)."""
     bledy = {}
     nazwa = str(dane.get("nazwa", "")).strip()
     if not nazwa:
@@ -196,7 +198,86 @@ def zapisz_menu(dane, lokal, menu=None):
                 Pozycja.objects.create(etap=etap, nazwa=str(p["nazwa"]).strip(), dla_gosci=bool(p.get("dla_gosci")),
                                        porcja=porcja, miara=p.get("miara") or "" if porcja is not None else "",
                                        kolejnosc=j)
+        dopisz_wersje(menu, autor=autor, opis=opis, przyjecie=przyjecie)
     return menu, {}
+
+
+# ---------- wersje menu (podgląd zmian i cofanie) ----------
+
+def stan_menu(menu):
+    """Treść menu do wersji: to, co da się przywrócić (bez id)."""
+    return {k: v for k, v in menu_do_edycji(menu).items() if k != "id"}
+
+
+def dopisz_wersje(menu, *, autor=None, opis="", przyjecie=None):
+    """Dopisuje wersję, gdy treść różni się od ostatniej wersji tego menu (zapis bez zmian nie mnoży wersji)."""
+    dane = stan_menu(Menu.objects.get(pk=menu.pk))  # z bazy: ceny i porcje w zapisanym kształcie („180.00”, nie „180”)
+    ostatnia = menu.wersje.order_by("-utworzono", "-id").first()
+    if ostatnia and ostatnia.dane == dane:
+        return ostatnia
+    return WersjaMenu.objects.create(lokal=menu.lokal, menu=menu, przyjecie=przyjecie, opis=opis[:200], dane=dane,
+                                     autor=autor if getattr(autor, "is_authenticated", False) else None)
+
+
+def _pozycje(dane):
+    return Counter(f"{p['nazwa']}" + (f" ({Decimal(p['porcja']).normalize():f} {p['miara']})" if p.get("porcja") else "")
+                   for e in dane["etapy"] for p in e["pozycje"])
+
+
+def _etapy(dane):
+    return Counter(f"{e['zadanie']} ({int(e['po_min']):+d} min)" for e in dane["etapy"])
+
+
+def zmiany(stare, nowe):
+    """Czytelna lista różnic między dwiema wersjami (ceny, dania/pozycje, etapy). Pusta = bez zmian."""
+    wynik = []
+    for pole, nazwa in (("cena_os", "Cena za osobę"), ("cena_dziecko", "Cena za dziecko")):
+        if str(stare.get(pole) or "") != str(nowe.get(pole) or ""):
+            wynik.append(f"{nazwa}: {stare.get(pole) or '—'} → {nowe.get(pole) or '—'} zł")
+    for licz, rodzaj in ((_etapy, "etap"), (_pozycje, "")):
+        a, b = licz(stare), licz(nowe)
+        wynik += [f"− {rodzaj + ': ' if rodzaj else ''}{x}" for x in sorted((a - b).elements())]
+        wynik += [f"+ {rodzaj + ': ' if rodzaj else ''}{x}" for x in sorted((b - a).elements())]
+    return wynik
+
+
+def lista_wersji(wersje, aktualny_stan):
+    """Wersje od najnowszej, każda z różnicami względem poprzedniej na tej samej liście."""
+    wersje = list(wersje.select_related("autor"))
+    wynik, poprzednia = [], None
+    for w in wersje:
+        wynik.append({"id": w.pk, "kiedy": timezone.localtime(w.utworzono).strftime("%d.%m.%Y %H:%M"),
+                      "autor": w.autor.get_username() if w.autor else "", "opis": w.opis,
+                      "nazwa": w.dane.get("nazwa", ""),
+                      "zmiany": zmiany(poprzednia, w.dane) if poprzednia else ["Pierwsza wersja"],
+                      "aktualna": w.dane | {"nazwa": "", "aktywne": None} == aktualny_stan | {"nazwa": "", "aktywne": None}})
+        poprzednia = w.dane
+    return wynik[::-1]
+
+
+def wersje_menu(menu):
+    return lista_wersji(menu.wersje.all(), stan_menu(menu))
+
+
+def wersje_przyjecia(p):
+    """Wersje menu zmienianego przy tym przyjęciu (także po przepięciu albo usunięciu jego kopii)."""
+    return lista_wersji(p.wersje_menu.all(), stan_menu(p.menu) if p.menu_id else {})
+
+
+def _opis_przywrocenia(wersja):
+    return f"Przywrócono wersję z {timezone.localtime(wersja.utworzono):%d.%m.%Y %H:%M}"
+
+
+def przywroc_wersje_menu(wersja, menu, autor=None):
+    """Menu główne wraca do treści wersji (nazwa i dostępność zostają obecne). Obecny stan zostaje w wersjach."""
+    dane = wersja.dane | {"nazwa": menu.nazwa, "aktywne": menu.aktywne}
+    return zapisz_menu(dane, menu.lokal, menu, autor=autor, opis=_opis_przywrocenia(wersja))
+
+
+def przywroc_wersje_przyjecia(wersja, p, autor=None):
+    """Menu przyjęcia wraca do treści wersji (cena też — trafia do wyceny). Menu główne bez zmian."""
+    nazwa = menu_przyjecia_do_edycji(p)["nazwa"] if p.menu_id else wersja.dane["nazwa"]
+    return zapisz_menu_przyjecia(wersja.dane | {"nazwa": nazwa}, p, autor=autor, opis=_opis_przywrocenia(wersja))
 
 
 def usun_menu(menu):
@@ -229,7 +310,7 @@ def menu_przyjecia_do_edycji(p):
     return dane
 
 
-def zapisz_menu_przyjecia(dane, p):
+def zapisz_menu_przyjecia(dane, p, *, autor=None, opis="Zmiana przy przyjęciu"):
     """Zmiana menu jednego przyjęcia (Marcin, 09.12: „w trakcie negocjacji są zmiany”). Zwraca (menu, błędy).
 
     Prawa (tests/test_menu_przyjecia_laws.py):
@@ -238,22 +319,33 @@ def zapisz_menu_przyjecia(dane, p):
     - inne przyjęcia (także na tym samym menu głównym) zostają bez zmian,
     - cena przyjęcia = cena z formularza, błędy = nic się nie zapisuje.
     """
-    wlasne = p.menu if p.menu.dla_przyjecia else Menu(lokal=p.lokal, dla_przyjecia=True)
     with transaction.atomic():
-        menu, bledy = zapisz_menu(dane | {"aktywne": False}, p.lokal, wlasne)
-        if bledy:  # zapisz_menu waliduje przed zapisem — nic nie trafiło do bazy
+        if p.menu_id and p.menu.dla_przyjecia:
+            wlasne = p.menu
+        else:
+            wlasne = Menu(lokal=p.lokal, dla_przyjecia=True)
+            if p.menu_id:  # pierwsza wersja kopii = menu główne z ceną przyjęcia (da się do niej wrócić)
+                start = menu_przyjecia_do_edycji(p) | {"nazwa": str(dane.get("nazwa", "")), "aktywne": False}
+                _, bledy = zapisz_menu(start, p.lokal, wlasne, autor=autor, przyjecie=p,
+                                       opis=f"Kopia z „{p.menu.nazwa}”")
+                if bledy:  # zła nazwa — pokaże ją walidacja właściwego zapisu niżej
+                    wlasne = Menu(lokal=p.lokal, dla_przyjecia=True)
+        menu, bledy = zapisz_menu(dane | {"aktywne": False}, p.lokal, wlasne, autor=autor, opis=opis, przyjecie=p)
+        if bledy:  # zapisz_menu waliduje przed zapisem; kopię startową cofa rollback
+            transaction.set_rollback(True)
             return p.menu, bledy
         p.menu, p.cena_os, p.cena_dziecko = menu, menu.cena_os, menu.cena_dziecko
         p.save(update_fields=["menu", "cena_os", "cena_dziecko"])
     return menu, {}
 
 
-def menu_przyjecia_jako_nowe(p, nazwa):
+def menu_przyjecia_jako_nowe(p, nazwa, autor=None):
     """„Zapisz jako nowe menu”: wersja z przyjęcia (dania, etapy, cena przyjęcia) trafia na listę menu jako nowe
     menu główne. Zwraca (menu, błędy). Prawo: przyjęcie i jego menu zostają bez zmian (to kopia, nie przeniesienie)."""
     dane = menu_przyjecia_do_edycji(p)
     dane.pop("id", None)
-    return zapisz_menu(dane | {"nazwa": nazwa, "aktywne": True}, p.lokal)
+    return zapisz_menu(dane | {"nazwa": nazwa, "aktywne": True}, p.lokal, autor=autor,
+                       opis=f"Z przyjęcia: {p.klient} {p.data:%d.%m.%Y}")
 
 
 def sprzataj_menu_przyjec(lokal):
@@ -277,7 +369,8 @@ def wczytaj_pakiet(pakiet, lokal, nazwa=None):
         etapy.append({"po_min": e["po_min"], "tytul": e.get("tytul", ""), "dzial": e["dzial"],
                       "zadanie": e["zadanie"], "pozycje": poz})
     menu, bledy = zapisz_menu({"nazwa": nazwa, "cena_os": pakiet["cena_os"],
-                               "cena_dziecko": pakiet.get("cena_dziecko"), "etapy": etapy}, lokal)
+                               "cena_dziecko": pakiet.get("cena_dziecko"), "etapy": etapy}, lokal,
+                              opis="Wczytane z pakietu")
     if bledy:
         raise ValueError(bledy)
     return menu
