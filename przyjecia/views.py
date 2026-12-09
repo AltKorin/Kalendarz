@@ -11,6 +11,7 @@ from django.db.models import ProtectedError
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 from inertia import render
@@ -279,6 +280,7 @@ def przyjecie(request, pk):
                       for o in sorted(dane["obowiazki"], key=lambda o: k._minuty(o["od"]))],
         "dzialy": [{"id": a, "nazwa": b} for a, b in DZIALY],
         "umowy": [{"id": a, "nazwa": b} for a, b in UMOWY],
+        "wersje_menu": uslugi.wersje_przyjecia(p),
     })
 
 
@@ -339,18 +341,22 @@ def menu_lista(request):
 
 def _formularz_menu(request, menu=None):
     przyjec = menu.przyjecia.count() if menu else 0
+    wersje = uslugi.wersje_menu(menu) if menu else []
     if request.method == "POST":
         d = _json(request)
-        zapisane, bledy = uslugi.zapisz_menu(d, request.lokal, menu)
+        zapisane, bledy = uslugi.zapisz_menu(d, request.lokal, menu, autor=request.user,
+                                             opis="Zmiana w „Menu”" if menu else "Nowe menu")
         if not bledy:
             messages.success(request, f"Zapisano menu „{zapisane.nazwa}”.")
             return redirect("menu_lista")
-        return render(request, "MenuFormularz", {"menu": d, "bledy": bledy, "przyjec": przyjec, **_opcje_menu()})
+        return render(request, "MenuFormularz", {"menu": d, "bledy": bledy, "przyjec": przyjec, "wersje": wersje,
+                                                 **_opcje_menu()})
     dane = uslugi.menu_do_edycji(menu) if menu else {
         "nazwa": "", "cena_os": "", "cena_dziecko": "", "aktywne": True,
         "etapy": [{"po_min": "0", "tytul": "Powitanie gości", "dzial": "sala", "zadanie": "Powitanie gości, rozsadzenie",
                    "pozycje": []}]}
-    return render(request, "MenuFormularz", {"menu": dane, "bledy": {}, "przyjec": przyjec, **_opcje_menu()})
+    return render(request, "MenuFormularz", {"menu": dane, "bledy": {}, "przyjec": przyjec, "wersje": wersje,
+                                             **_opcje_menu()})
 
 
 @panel
@@ -363,7 +369,7 @@ def przyjecie_menu(request, pk):
            "kopia": not p.menu.dla_przyjecia}
     if request.method == "POST":
         d = _json(request)
-        menu, bledy = uslugi.zapisz_menu_przyjecia(d, p)
+        menu, bledy = uslugi.zapisz_menu_przyjecia(d, p, autor=request.user)
         if not bledy:
             messages.success(request, f"Zapisano menu tego przyjęcia: „{menu.nazwa}”.")
             return redirect("przyjecie", pk=pk)
@@ -380,12 +386,41 @@ def przyjecie_menu_jako_nowe(request, pk):
     if not p.menu_id:
         messages.error(request, "To przyjęcie nie ma menu.")
         return redirect("przyjecie", pk=pk)
-    menu, bledy = uslugi.menu_przyjecia_jako_nowe(p, _json(request).get("nazwa", ""))
+    menu, bledy = uslugi.menu_przyjecia_jako_nowe(p, _json(request).get("nazwa", ""), autor=request.user)
     if bledy:
         messages.error(request, " ".join(bledy.values()))
     else:
         messages.success(request, f"Dodano „{menu.nazwa}” do listy menu. To przyjęcie zostaje przy swojej wersji.")
     return redirect("przyjecie", pk=pk)
+
+
+@panel
+@require_POST
+def przyjecie_menu_przywroc(request, pk, wid):
+    """Menu przyjęcia wraca do wybranej wersji; obecny stan zostaje w wersjach (nic nie przepada)."""
+    p = get_object_or_404(request.lokal.przyjecia.select_related("menu"), pk=pk)
+    wersja = get_object_or_404(p.wersje_menu, pk=wid)
+    menu, bledy = uslugi.przywroc_wersje_przyjecia(wersja, p, autor=request.user)
+    if bledy:
+        messages.error(request, " ".join(bledy.values()))
+    else:
+        messages.success(request, f"Przywrócono menu przyjęcia z {timezone.localtime(wersja.utworzono):%d.%m.%Y %H:%M}. "
+                                  "Poprzedni stan jest na liście wersji.")
+    return redirect("przyjecie", pk=pk)
+
+
+@panel
+@require_POST
+def menu_przywroc(request, pk, wid):
+    menu = get_object_or_404(request.lokal.menu.filter(dla_przyjecia=False), pk=pk)
+    wersja = get_object_or_404(menu.wersje, pk=wid)
+    _, bledy = uslugi.przywroc_wersje_menu(wersja, menu, autor=request.user)
+    if bledy:
+        messages.error(request, " ".join(bledy.values()))
+    else:
+        messages.success(request, f"Przywrócono „{menu.nazwa}” z {timezone.localtime(wersja.utworzono):%d.%m.%Y %H:%M}. "
+                                  "Poprzedni stan jest na liście wersji.")
+    return redirect("menu_edycja", pk=pk)
 
 
 @panel

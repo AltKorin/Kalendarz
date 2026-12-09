@@ -168,6 +168,32 @@ class Przyjecie(models.Model):
         return self.doroslych + self.dzieci
 
 
+class WersjaMenu(models.Model):
+    """Zapisany stan menu (dania, etapy, ceny) po każdej zmianie — do podglądu i cofania (Konrad 09.12).
+    Tylko dopisywanie: wersji nie zmienia się ani nie usuwa; przywrócenie robi nową wersję.
+    Usunięcie menu albo przyjęcia nie kasuje wersji (SET_NULL); znikają tylko razem z lokalem."""
+    lokal = models.ForeignKey(Lokal, on_delete=models.CASCADE, related_name="wersje_menu")
+    menu = models.ForeignKey(Menu, null=True, on_delete=models.SET_NULL, related_name="wersje")
+    przyjecie = models.ForeignKey(Przyjecie, null=True, blank=True, on_delete=models.SET_NULL,
+                                  related_name="wersje_menu", help_text="Wersja menu zmienianego przy tym przyjęciu")
+    autor = models.ForeignKey("auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    opis = models.CharField(max_length=200, blank=True)
+    dane = models.JSONField()
+    utworzono = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["utworzono", "id"]
+        verbose_name_plural = "wersje menu"
+
+    def save(self, *a, **kw):
+        if not self._state.adding:
+            raise PermissionError("Wersji menu nie zmienia się — przywrócenie tworzy nową wersję.")
+        super().save(*a, **kw)
+
+    def delete(self, *a, **kw):
+        raise PermissionError("Wersji menu nie usuwa się.")
+
+
 KSZTALTY = [("prostokatny", "Prostokątny"), ("okragly", "Okrągły")]
 NA_RZUCIE = [MaxValueValidator(1000)]
 

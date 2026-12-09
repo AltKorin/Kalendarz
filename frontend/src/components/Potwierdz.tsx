@@ -5,8 +5,8 @@ import {
 } from "@/components/ui/dialog";
 
 /** Usuwanie zawsze z potwierdzeniem i opisem skutku (CLAUDE.md). */
-export function Potwierdz({ przycisk, tytul, skutek, tak, onTak }: {
-  przycisk: ReactNode; tytul: string; skutek: string; tak: string; onTak: () => void;
+export function Potwierdz({ przycisk, tytul, skutek, tak, onTak, wariant = "destructive" }: {
+  przycisk: ReactNode; tytul: string; skutek: string; tak: string; onTak: () => void; wariant?: "destructive" | "default";
 }) {
   const [otwarte, setOtwarte] = useState(false);
   return (
@@ -19,7 +19,7 @@ export function Potwierdz({ przycisk, tytul, skutek, tak, onTak }: {
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOtwarte(false)}>Anuluj</Button>
-          <Button variant="destructive" onClick={() => { setOtwarte(false); onTak(); }}>{tak}</Button>
+          <Button variant={wariant} onClick={() => { setOtwarte(false); onTak(); }}>{tak}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

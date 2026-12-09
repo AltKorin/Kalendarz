@@ -5,14 +5,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import type { Bledy, Opcja } from "@/lib/typy";
+import { type Wersja, WersjeMenu } from "@/components/WersjeMenu";
 
 type Poz = { nazwa: string; dla_gosci: boolean; porcja: string; miara: string };
 type Etap = { po_min: string; tytul: string; dzial: string; zadanie: string; pozycje: Poz[] };
 type MenuDane = { id?: number; nazwa: string; cena_os: string; cena_dziecko: string; aktywne: boolean; etapy: Etap[] };
 type DlaPrzyjecia = { id: number; klient: string; data: string; z_menu: string; kopia: boolean };
-type Props = { menu: MenuDane; bledy: Bledy; dzialy: Opcja[]; miary: Opcja[]; przyjec?: number; dla_przyjecia?: DlaPrzyjecia };
+type Props = { menu: MenuDane; bledy: Bledy; dzialy: Opcja[]; miary: Opcja[]; przyjec?: number; dla_przyjecia?: DlaPrzyjecia; wersje?: Wersja[] };
 
-export default function MenuFormularz({ menu, bledy, dzialy, miary, przyjec = 0, dla_przyjecia: dla }: Props) {
+export default function MenuFormularz({ menu, bledy, dzialy, miary, przyjec = 0, dla_przyjecia: dla, wersje = [] }: Props) {
   const form = useForm<MenuDane>({
     ...menu,
     etapy: menu.etapy.map((e) => ({ ...e, po_min: String(e.po_min), pozycje: e.pozycje.map((p) => ({ ...p, porcja: p.porcja ?? "" })) })),
@@ -29,6 +30,7 @@ export default function MenuFormularz({ menu, bledy, dzialy, miary, przyjec = 0,
   const wroc = dla ? `/przyjecia/${dla.id}/` : "/menu/";
   return (
     <Layout tytul={dla ? `Menu przyjęcia — ${dla.klient}` : menu.id ? `Menu — ${menu.nazwa}` : "Nowe menu"}>
+      {!dla && menu.id && <WersjeMenu wersje={wersje} co={`„${menu.nazwa}”`} url={(w) => `/menu/${menu.id}/wersje/${w}/przywroc/`} />}
       <form onSubmit={zapisz} className="space-y-5">
         {dla && (
           <p className="rounded-md border border-primary/30 bg-secondary p-3 text-sm">
