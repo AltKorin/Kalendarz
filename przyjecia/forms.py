@@ -1,6 +1,7 @@
 from django import forms
 
 from . import stoliki as st
+from . import uslugi
 from .models import Przyjecie, Rezerwacja
 
 
@@ -17,8 +18,7 @@ class PrzyjecieForm(forms.ModelForm):
         self.lokal = lokal
         for pole in ("cena_os", "zadatek", "doroslych", "dzieci"):
             self.fields[pole].required = False
-        menu = lokal.menu.all()
-        self.fields["menu"].queryset = menu if self.instance.pk else menu.filter(aktywne=True)
+        self.fields["menu"].queryset = uslugi.menu_do_wyboru(lokal, self.instance if self.instance.pk else None)
 
     def clean_klient(self):
         klient = self.cleaned_data["klient"].strip()

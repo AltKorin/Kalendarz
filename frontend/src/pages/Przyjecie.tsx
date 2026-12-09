@@ -1,16 +1,21 @@
-import { Link, router } from "@inertiajs/react";
+import { Link, router, useForm } from "@inertiajs/react";
 import { useState } from "react";
 import Layout from "@/components/Layout";
 import { Potwierdz } from "@/components/Potwierdz";
 import { Status, Umowa } from "@/components/Status";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { kiedy, type Opcja, osoby, type Wiersz } from "@/lib/typy";
 import { cn } from "@/lib/utils";
 
 type Props = {
-  przyjecie: Wiersz & { telefon: string; doroslych: number; dzieci: number; tort: string | null };
+  przyjecie: Wiersz & { telefon: string; doroslych: number; dzieci: number; tort: string | null; menu_wlasne: boolean };
   wycena: string[]; do_potwierdzenia: string[]; plan: boolean;
   program: { od: string; tytul: string; opis: string[] }[];
   obowiazki: { od: string; dzial: string; dzial_nazwa: string; zadanie: string; pozycje: string[] }[];
@@ -28,7 +33,7 @@ export default function Przyjecie({ przyjecie: p, wycena, do_potwierdzenia, plan
           <h1 className="text-3xl font-bold text-primary">{p.klient}</h1>
           <p className="mt-1 text-muted-foreground">
             {kiedy(p)} · {p.osoby_opis || `${p.doroslych} dorosłych${p.dzieci ? ` + ${p.dzieci} dzieci` : ""}`}
-            {p.menu && <> · {p.menu}</>}{p.sale && <> · {p.sale}</>}
+            {p.menu && <> · {p.menu}{p.menu_wlasne && " (zmienione dla tego przyjęcia)"}</>}{p.sale && <> · {p.sale}</>}
             {p.telefon && <> · tel. <a className="underline" href={`tel:${p.telefon}`}>{p.telefon}</a></>}
           </p>
           <div className="mt-2 flex flex-wrap gap-2"><Status status={p.status} nazwa={p.status_nazwa} /><Umowa umowa={p.umowa} nazwa={p.umowa_nazwa} /></div>
@@ -39,6 +44,8 @@ export default function Przyjecie({ przyjecie: p, wycena, do_potwierdzenia, plan
           {plan && <Button asChild><a href={`/przyjecia/${p.id}/plan.docx`}>Plan obsługi (Word)</a></Button>}
           <Button variant="outline" onClick={() => window.print()}>Drukuj</Button>
           <Button variant="outline" asChild><Link href={`/przyjecia/${p.id}/edycja/`}>Zmień</Link></Button>
+          {p.menu && <Button variant="outline" asChild><Link href={`/przyjecia/${p.id}/menu/`}>Zmień menu</Link></Button>}
+          {p.menu && <JakoNoweMenu id={p.id} menu={p.menu} />}
           <Potwierdz przycisk={<Button variant="outline" className="text-destructive">Usuń</Button>}
             tytul={`Usunąć przyjęcie „${p.klient}”?`}
             skutek={`${kiedy(p)}, ${osoby(p)}. Przyjęcie zniknie z kalendarza; ślad zostaje w historii zmian. Odwołane przyjęcie lepiej oznaczyć statusem „Odwołana”.`}
@@ -140,5 +147,40 @@ export default function Przyjecie({ przyjecie: p, wycena, do_potwierdzenia, plan
         </Card>
       </div>}
     </Layout>
+  );
+}
+
+/** Wersja menu z przyjęcia → nowe menu na liście; przyjęcie zostaje przy swojej wersji. */
+function JakoNoweMenu({ id, menu }: { id: number; menu: string }) {
+  const [otwarte, setOtwarte] = useState(false);
+  const form = useForm({ nazwa: "" });
+  const zapisz = (e: React.FormEvent) => {
+    e.preventDefault();
+    form.post(`/przyjecia/${id}/menu/jako-nowe/`, { preserveScroll: true, onFinish: () => setOtwarte(false) });
+  };
+  return (
+    <Dialog open={otwarte} onOpenChange={setOtwarte}>
+      <DialogTrigger asChild><Button variant="outline">Zapisz jako nowe menu</Button></DialogTrigger>
+      <DialogContent>
+        <form onSubmit={zapisz} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>Zapisz jako nowe menu</DialogTitle>
+            <DialogDescription>
+              Dania, etapy i cena z „{menu}” trafią na listę menu jako nowe menu do kolejnych przyjęć.
+              To przyjęcie i pozostałe menu się nie zmienią.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="nowe-menu-nazwa">Nazwa nowego menu</Label>
+            <Input id="nowe-menu-nazwa" name="nazwa" required maxLength={80} placeholder="np. Menu 2 z pstrągiem"
+              value={form.data.nazwa} onChange={(e) => form.setData("nazwa", e.target.value)} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOtwarte(false)}>Anuluj</Button>
+            <Button type="submit" disabled={form.processing}>Dodaj do listy menu</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

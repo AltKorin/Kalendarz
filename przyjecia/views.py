@@ -207,7 +207,7 @@ def _rezerwacje_dzis(lokal, dzis):
 # ---------- przyjęcia ----------
 
 def _opcje_formularza(lokal, przyjecie=None):
-    menu = lokal.menu.all() if przyjecie else lokal.menu.filter(aktywne=True)
+    menu = uslugi.menu_do_wyboru(lokal, przyjecie)
     return {"rodzaje": [{"id": a, "nazwa": b} for a, b in RODZAJE],
             "statusy": [{"id": a, "nazwa": b} for a, b in STATUSY],
             "menu": [{"id": m.pk, "nazwa": m.nazwa, "cena_os": str(m.cena_os),
@@ -221,6 +221,7 @@ def _formularz_przyjecia(request, przyjecie=None):
                              lokal=request.lokal)
         if form.is_valid():
             p = form.save()
+            uslugi.sprzataj_menu_przyjec(request.lokal)
             messages.success(request, f"Zapisano: {p.klient}, {p.data:%d.%m.%Y}.")
             return redirect("przyjecie", pk=p.pk)
         return render(request, "PrzyjecieFormularz", {"przyjecie": d, "bledy": _bledy_formularza(form),
@@ -267,7 +268,8 @@ def przyjecie(request, pk):
     dzialy = dict(DZIALY)
     return render(request, "Przyjecie", {
         "przyjecie": _wiersz(p) | {"telefon": p.telefon, "doroslych": p.doroslych, "dzieci": p.dzieci,
-                                   "tort": p.tort.strftime("%H:%M") if p.tort else None},
+                                   "tort": p.tort.strftime("%H:%M") if p.tort else None,
+                                   "menu_wlasne": bool(p.menu and p.menu.dla_przyjecia)},
         "wycena": w["linie"] if p.menu_id else [],
         "plan": bool(dane["program"] or dane["obowiazki"]),
         "do_potwierdzenia": dane["do_potwierdzenia"],
@@ -301,6 +303,7 @@ def przyjecie_usun(request, pk):
     p = get_object_or_404(request.lokal.przyjecia, pk=pk)
     opis = str(p)
     p.delete()
+    uslugi.sprzataj_menu_przyjec(request.lokal)
     messages.success(request, f"Usunięto przyjęcie: {opis}.")
     return redirect("przyjecia")
 
@@ -330,22 +333,59 @@ def _opcje_menu():
 def menu_lista(request):
     return render(request, "MenuLista", {"menu": [
         {"id": m.pk, "nazwa": m.nazwa, "cena_os": str(m.cena_os), "aktywne": m.aktywne,
-         "etapow": m.etapy.count(), "przyjec": m.przyjecia.count()} for m in request.lokal.menu.all()]})
+         "etapow": m.etapy.count(), "przyjec": m.przyjecia.count()}
+        for m in request.lokal.menu.filter(dla_przyjecia=False)]})
 
 
 def _formularz_menu(request, menu=None):
+    przyjec = menu.przyjecia.count() if menu else 0
     if request.method == "POST":
         d = _json(request)
         zapisane, bledy = uslugi.zapisz_menu(d, request.lokal, menu)
         if not bledy:
             messages.success(request, f"Zapisano menu „{zapisane.nazwa}”.")
             return redirect("menu_lista")
-        return render(request, "MenuFormularz", {"menu": d, "bledy": bledy, **_opcje_menu()})
+        return render(request, "MenuFormularz", {"menu": d, "bledy": bledy, "przyjec": przyjec, **_opcje_menu()})
     dane = uslugi.menu_do_edycji(menu) if menu else {
         "nazwa": "", "cena_os": "", "cena_dziecko": "", "aktywne": True,
         "etapy": [{"po_min": "0", "tytul": "Powitanie gości", "dzial": "sala", "zadanie": "Powitanie gości, rozsadzenie",
                    "pozycje": []}]}
-    return render(request, "MenuFormularz", {"menu": dane, "bledy": {}, **_opcje_menu()})
+    return render(request, "MenuFormularz", {"menu": dane, "bledy": {}, "przyjec": przyjec, **_opcje_menu()})
+
+
+@panel
+def przyjecie_menu(request, pk):
+    """„Zmień menu” na stronie przyjęcia: zmiana tylko dla tego przyjęcia (menu główne zostaje bez zmian)."""
+    p = get_object_or_404(request.lokal.przyjecia.select_related("menu"), pk=pk)
+    if not p.menu_id:
+        return redirect("przyjecie_edycja", pk=pk)
+    dla = {"id": p.pk, "klient": p.klient, "data": p.data.isoformat(), "z_menu": p.menu.nazwa,
+           "kopia": not p.menu.dla_przyjecia}
+    if request.method == "POST":
+        d = _json(request)
+        menu, bledy = uslugi.zapisz_menu_przyjecia(d, p)
+        if not bledy:
+            messages.success(request, f"Zapisano menu tego przyjęcia: „{menu.nazwa}”.")
+            return redirect("przyjecie", pk=pk)
+        return render(request, "MenuFormularz", {"menu": d, "bledy": bledy, "dla_przyjecia": dla, **_opcje_menu()})
+    return render(request, "MenuFormularz", {"menu": uslugi.menu_przyjecia_do_edycji(p), "bledy": {},
+                                             "dla_przyjecia": dla, **_opcje_menu()})
+
+
+@panel
+@require_POST
+def przyjecie_menu_jako_nowe(request, pk):
+    """Wersja menu z przyjęcia → nowe menu na liście (Marcin 09.12); przyjęcie zostaje przy swojej wersji."""
+    p = get_object_or_404(request.lokal.przyjecia.select_related("menu"), pk=pk)
+    if not p.menu_id:
+        messages.error(request, "To przyjęcie nie ma menu.")
+        return redirect("przyjecie", pk=pk)
+    menu, bledy = uslugi.menu_przyjecia_jako_nowe(p, _json(request).get("nazwa", ""))
+    if bledy:
+        messages.error(request, " ".join(bledy.values()))
+    else:
+        messages.success(request, f"Dodano „{menu.nazwa}” do listy menu. To przyjęcie zostaje przy swojej wersji.")
+    return redirect("przyjecie", pk=pk)
 
 
 @panel
@@ -355,7 +395,7 @@ def menu_nowe(request):
 
 @panel
 def menu_edycja(request, pk):
-    return _formularz_menu(request, get_object_or_404(request.lokal.menu, pk=pk))
+    return _formularz_menu(request, get_object_or_404(request.lokal.menu.filter(dla_przyjecia=False), pk=pk))
 
 
 @panel

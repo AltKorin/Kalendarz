@@ -208,6 +208,59 @@ def usun_menu(menu):
     return None
 
 
+def menu_do_wyboru(lokal, przyjecie=None):
+    """Menu w wyborze przyjęcia: główne (nowe przyjęcie — tylko dostępne) + to, które przyjęcie już ma
+    (także jego własna kopia). Kopie innych przyjęć nigdy się tu nie pokazują."""
+    glowne = lokal.menu.filter(dla_przyjecia=False)
+    if przyjecie is None:
+        return glowne.filter(aktywne=True)
+    return lokal.menu.filter(Q(dla_przyjecia=False) | Q(pk=przyjecie.menu_id))
+
+
+def menu_przyjecia_do_edycji(p):
+    """Formularz „Zmień menu” z poziomu przyjęcia. Cena = ta z przyjęcia (wynegocjowana), nie z menu głównego.
+    Menu główne dostaje propozycję nazwy kopii; własna kopia przyjęcia — swoją nazwę."""
+    dane = menu_do_edycji(p.menu)
+    dane["cena_os"] = str(p.cena_os)
+    dane["cena_dziecko"] = "" if p.cena_dziecko is None else str(p.cena_dziecko)
+    if not p.menu.dla_przyjecia:
+        dane.pop("id")
+        dane["nazwa"] = f"{p.menu.nazwa} — {p.klient} {p.data:%d.%m}"[:80]
+    return dane
+
+
+def zapisz_menu_przyjecia(dane, p):
+    """Zmiana menu jednego przyjęcia (Marcin, 09.12: „w trakcie negocjacji są zmiany”). Zwraca (menu, błędy).
+
+    Prawa (tests/test_menu_przyjecia_laws.py):
+    - menu główne nigdy się nie zmienia: pierwsza zmiana robi kopię `dla_przyjecia` i przepina na nią przyjęcie,
+    - kolejne zmiany edytują tę samą kopię (nie mnożą menu),
+    - inne przyjęcia (także na tym samym menu głównym) zostają bez zmian,
+    - cena przyjęcia = cena z formularza, błędy = nic się nie zapisuje.
+    """
+    wlasne = p.menu if p.menu.dla_przyjecia else Menu(lokal=p.lokal, dla_przyjecia=True)
+    with transaction.atomic():
+        menu, bledy = zapisz_menu(dane | {"aktywne": False}, p.lokal, wlasne)
+        if bledy:  # zapisz_menu waliduje przed zapisem — nic nie trafiło do bazy
+            return p.menu, bledy
+        p.menu, p.cena_os, p.cena_dziecko = menu, menu.cena_os, menu.cena_dziecko
+        p.save(update_fields=["menu", "cena_os", "cena_dziecko"])
+    return menu, {}
+
+
+def menu_przyjecia_jako_nowe(p, nazwa):
+    """„Zapisz jako nowe menu”: wersja z przyjęcia (dania, etapy, cena przyjęcia) trafia na listę menu jako nowe
+    menu główne. Zwraca (menu, błędy). Prawo: przyjęcie i jego menu zostają bez zmian (to kopia, nie przeniesienie)."""
+    dane = menu_przyjecia_do_edycji(p)
+    dane.pop("id", None)
+    return zapisz_menu(dane | {"nazwa": nazwa, "aktywne": True}, p.lokal)
+
+
+def sprzataj_menu_przyjec(lokal):
+    """Kopia menu bez przyjęcia (przyjęcie usunięte albo przepięte na inne menu) nie ma już właściciela — usuwamy."""
+    lokal.menu.filter(dla_przyjecia=True, przyjecia__isnull=True).delete()
+
+
 def wczytaj_pakiet(pakiet, lokal, nazwa=None):
     """Seed: pakiet JSON (pakiety/<lokal>/*.json) → Menu lokalu. Idempotentne po nazwie."""
     nazwa = nazwa or pakiet["nazwa"].replace("Menu imprezowe nr ", "Menu ")
