@@ -70,6 +70,8 @@ class Menu(models.Model):
     cena_dziecko = models.DecimalField("cena za dziecko", max_digits=8, decimal_places=2, null=True, blank=True,
                                        validators=ZERO, help_text="Puste = dzieci nie są wliczane do kwoty.")
     aktywne = models.BooleanField("dostępne przy nowych przyjęciach", default=True)
+    dla_przyjecia = models.BooleanField("dopasowane do jednego przyjęcia", default=False,
+                                        help_text="Kopia zmieniana z poziomu przyjęcia (negocjacje); poza listą menu.")
     history = HistoricalRecords()
 
     class Meta:

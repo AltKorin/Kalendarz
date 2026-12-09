@@ -9,8 +9,10 @@ import type { Bledy, Opcja } from "@/lib/typy";
 type Poz = { nazwa: string; dla_gosci: boolean; porcja: string; miara: string };
 type Etap = { po_min: string; tytul: string; dzial: string; zadanie: string; pozycje: Poz[] };
 type MenuDane = { id?: number; nazwa: string; cena_os: string; cena_dziecko: string; aktywne: boolean; etapy: Etap[] };
+type DlaPrzyjecia = { id: number; klient: string; data: string; z_menu: string; kopia: boolean };
+type Props = { menu: MenuDane; bledy: Bledy; dzialy: Opcja[]; miary: Opcja[]; przyjec?: number; dla_przyjecia?: DlaPrzyjecia };
 
-export default function MenuFormularz({ menu, bledy, dzialy, miary }: { menu: MenuDane; bledy: Bledy; dzialy: Opcja[]; miary: Opcja[] }) {
+export default function MenuFormularz({ menu, bledy, dzialy, miary, przyjec = 0, dla_przyjecia: dla }: Props) {
   const form = useForm<MenuDane>({
     ...menu,
     etapy: menu.etapy.map((e) => ({ ...e, po_min: String(e.po_min), pozycje: e.pozycje.map((p) => ({ ...p, porcja: p.porcja ?? "" })) })),
@@ -22,11 +24,26 @@ export default function MenuFormularz({ menu, bledy, dzialy, miary }: { menu: Me
     zmienEtap(i, { pozycje: etapy[i].pozycje.map((p, k) => (k === j ? { ...p, ...zm } : p)) });
   const zapisz = (e: React.FormEvent) => {
     e.preventDefault();
-    form.post(menu.id ? `/menu/${menu.id}/` : "/menu/nowe/", { preserveState: true, preserveScroll: true });
+    form.post(dla ? `/przyjecia/${dla.id}/menu/` : menu.id ? `/menu/${menu.id}/` : "/menu/nowe/", { preserveState: true, preserveScroll: true });
   };
+  const wroc = dla ? `/przyjecia/${dla.id}/` : "/menu/";
   return (
-    <Layout tytul={menu.id ? `Menu — ${menu.nazwa}` : "Nowe menu"}>
+    <Layout tytul={dla ? `Menu przyjęcia — ${dla.klient}` : menu.id ? `Menu — ${menu.nazwa}` : "Nowe menu"}>
       <form onSubmit={zapisz} className="space-y-5">
+        {dla && (
+          <p className="rounded-md border border-primary/30 bg-secondary p-3 text-sm">
+            Zmieniasz menu <b>tylko dla przyjęcia: {dla.klient}, {dla.data.split("-").reverse().join(".")}</b>.{" "}
+            {dla.kopia ? <>Menu „{dla.z_menu}” zostaje bez zmian — zapis zrobi z niego kopię dla tego przyjęcia.</>
+              : <>To menu ma tylko to przyjęcie, więc inne przyjęcia i menu na liście się nie zmienią.</>}
+            {" "}Cena za osobę trafi do wyceny przyjęcia.
+          </p>
+        )}
+        {!dla && przyjec > 0 && (
+          <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">
+            To menu jest w <b>{przyjec} {przyjec === 1 ? "przyjęciu" : "przyjęciach"}</b> — zmiana dań i etapów obejmie je wszystkie.
+            Żeby zmienić menu tylko jednego przyjęcia (np. po negocjacjach), otwórz to przyjęcie i kliknij „Zmień menu”.
+          </p>
+        )}
         <Card>
           <CardContent className="grid gap-4 sm:grid-cols-4">
             <Pole etykieta="Nazwa" blad={bledy.nazwa} className="sm:col-span-2">
@@ -38,10 +55,10 @@ export default function MenuFormularz({ menu, bledy, dzialy, miary }: { menu: Me
             <Pole etykieta="Cena za dziecko (zł)" blad={bledy.cena_dziecko} podpowiedz="Puste = dzieci nie wliczane">
               <Input type="number" step="0.01" min={0} value={form.data.cena_dziecko} onChange={(e) => form.setData("cena_dziecko", e.target.value)} />
             </Pole>
-            <label className="flex items-center gap-2 text-sm sm:col-span-4">
+            {!dla && <label className="flex items-center gap-2 text-sm sm:col-span-4">
               <input type="checkbox" className="size-4" checked={form.data.aktywne} onChange={(e) => form.setData("aktywne", e.target.checked)} />
               Dostępne przy nowych przyjęciach
-            </label>
+            </label>}
           </CardContent>
         </Card>
 
@@ -116,7 +133,7 @@ export default function MenuFormularz({ menu, bledy, dzialy, miary }: { menu: Me
 
         <div className="sticky bottom-0 flex gap-2 border-t bg-background py-3">
           <Button type="submit" disabled={form.processing}>Zapisz menu</Button>
-          <Button variant="outline" asChild><Link href="/menu/">Anuluj</Link></Button>
+          <Button variant="outline" asChild><Link href={wroc}>Anuluj</Link></Button>
           {Object.keys(bledy).length > 0 && <span className="self-center text-sm text-destructive">Popraw zaznaczone pola.</span>}
         </div>
       </form>
