@@ -137,14 +137,16 @@ JAZZMIN_SETTINGS = {
     "welcome_sign": "Panel serwisowy — klient pracuje w panelu /",
 }
 
-LOGGING = {"version": 1, "handlers": {"console": {"class": "logging.StreamHandler"}},
+# Bez disable_existing_loggers=False Django wyłącza własne dzienniki i błędy 500 nie trafiają do logów.
+LOGGING = {"version": 1, "disable_existing_loggers": False,
+           "handlers": {"console": {"class": "logging.StreamHandler"}},
            "root": {"handlers": ["console"], "level": "INFO"}}
 
 # Logowanie przez Konto sudomie (OpenProject #757, https://konto.sudomie.pl/o) — ogólny klient OIDC;
 # zmiana dostawcy = zmiana tych zmiennych, bez zmian w kodzie.
 # Puste OIDC_ISSUER = przycisku „Zaloguj przez …” nie ma (flaga).
 OIDC_ISSUER = env("OIDC_ISSUER").rstrip("/")
-OIDC_DISCOVERY_URL = env("OIDC_DISCOVERY_URL") or (OIDC_ISSUER + "/.well-known/openid-configuration/" if OIDC_ISSUER else "")
+OIDC_DISCOVERY_URL = env("OIDC_DISCOVERY_URL") or (OIDC_ISSUER + "/.well-known/openid-configuration" if OIDC_ISSUER else "")
 OIDC_CLIENT_ID = env("OIDC_CLIENT_ID")
 OIDC_CLIENT_SECRET = env("OIDC_CLIENT_SECRET")
 OIDC_NAZWA = env("OIDC_NAZWA", "Konto sudomie")  # napis na przycisku: „Zaloguj przez …”
